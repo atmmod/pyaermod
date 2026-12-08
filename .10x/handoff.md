@@ -90,9 +90,12 @@ the research write-ups quote the routines and lines that matter. CI is the test 
    EPA): a calm or missing hour is a row of 0.0 in a 1-HR POSTFILE with no background (`aermod.f` HRLOOP, `calc2.f`
    POSTFL); the stamp is the surface-file date and hour, 1 to 24, unconverted (`metext.f` KURDAT); CONC is in ug/m3 by
    default (`coset.f`). `o3_8hr_design_value(calm_missing=...)` and `calm_and_missing_hours()` follow from the first.
-   Still open: the 24-hour and annual means from hourly rows count calm and missing hours as zeros
-   (`HOURLY_MEAN_LIMITATION`); `ppb_to_ugm3` differs from AERMOD's rounded ppb constants by up to 0.11 %; that AERMET
-   writes hour-ending LST is AERMET's convention and was not read in its source.
+   Since then: `calm_missing=` also reaches the 24-hour and annual means (AVER's 18-hour floor, PERAVE's divisor),
+   checked against AERMOD's own 24-HR and PERIOD POSTFILEs in `tests/test_real_aermod.py`; `BACKGRND` reaches only
+   groups naming `BACKGROUND`, which the writer, the validator and now the GUI's NAAQS check all follow. Decided by
+   the maintainer: AERMOD's rounded ppb constants stay inside AERMOD; `ppb_to_ugm3` keeps the unrounded molar volume.
+   Still open: that AERMET writes hour-ending LST is AERMET's convention and was not read in its source; hours with
+   a mixing height of zero or less (message 470) are zeros that AERMOD counts as valid, and nothing flags them.
 4. **The open questions and findings listed above**, the intermittent CI hang first.
 5. **Not checked anywhere:** a possible GeoJSON export CRS problem under geopandas 0.14, and
    `tests/regulatory/test_event_rewrite.py` with AERMOD v24142 on PATH. Both are in the local verification prompt.

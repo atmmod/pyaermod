@@ -242,13 +242,15 @@ _hourly_mean_warned: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "_hourly_mean_warned", default=False)
 
 
-def _warn_hourly_mean(df: pd.DataFrame, what: str) -> None:
+def _warn_hourly_mean(df: pd.DataFrame, what: str,
+                      calm_missing: Optional[Iterable] = None) -> None:
     """:func:`~pyaermod.postfile.warn_hourly_mean_limitation` for 1-HR input.
 
     Called from a public function that averages hourly rows into 24-hour
-    or annual means; the warning names the line that called it.
+    or annual means; the warning names the line that called it. Nothing
+    is said when the caller named the calm and missing hours.
     """
-    if _hourly_mean_warned.get() or not _is_hourly(df):
+    if calm_missing is not None or _hourly_mean_warned.get() or not _is_hourly(df):
         return
     # 1 warn_hourly_mean_limitation, 2 this helper, 3 the public function,
     # 4 its caller.
@@ -372,7 +374,71 @@ def _is_hourly(df: pd.DataFrame) -> bool:
     return "1-HR" in {str(a).strip().upper() for a in pd.unique(df["ave"])}
 
 
-def _daily_series(df: pd.DataFrame, how: str) -> pd.DataFrame:
+def _calm_rows(stamps: pd.Series, calm_missing: Iterable,
+               stacklevel: int = 4) -> np.ndarray:
+    """Which rows fall on an hour named in ``calm_missing``.
+
+    ``stamps`` is :func:`_stamp_text` of the frame's dates. Warns when the
+    hours named match none of the frame's, naming the caller of the public
+    function (``stacklevel`` counts from here).
+    """
+    flagged = set(_stamp_text(pd.Series(list(calm_missing), dtype=object)))
+    skip = stamps.isin(flagged).to_numpy()
+    if flagged and not skip.any():
+        warnings.warn(
+            "none of the calm or missing hours is an hour of the frame, "
+            "so none was left out; they must be YYMMDDHH stamps as in "
+            "df['date'].",
+            stacklevel=stacklevel,
+        )
+    return skip
+
+
+def _blank_calm(work: pd.DataFrame, calm_missing: Optional[Iterable],
+                stacklevel: int = 4) -> pd.DataFrame:
+    """``work`` with the calm and missing hours of a 1-HR frame set to NaN.
+
+    AERMOD's PERIOD and ANNUAL averages divide by the hours that were
+    neither calm nor missing (``PERAVE`` in ``output.f``). A mean that
+    skips NaN does the same once the zero rows AERMOD wrote for those
+    hours are blanked. The rows stay, so counts of the hours covered are
+    unchanged. Frames of any other averaging period are returned as they
+    are: AERMOD has already averaged them.
+    """
+    if calm_missing is None or not _is_hourly(work):
+        return work
+    skip = _calm_rows(_stamp_text(work["date"]), calm_missing, stacklevel)
+    out = work.copy()
+    out.loc[skip, "concentration"] = np.nan
+    return out
+
+
+def _daily_means_without_calms(work: pd.DataFrame, calm_missing: Iterable) -> pd.DataFrame:
+    """24-hour means of 1-HR rows as AERMOD's ``AVER`` forms them.
+
+    ``AVER`` (``calc2.f``) divides the sum over the hours that were neither
+    calm nor missing by ``MAX(NUMHRS - NUMCLM - NUMMSG,
+    DNINT(NUMHRS*0.75 + 0.4))``: the number of such hours, and no fewer
+    than 18 of 24. ``NUMHRS`` is taken here as the rows the day has, so a
+    day cut short keeps the same 75 % rule. A day with no value at all on
+    its modelled hours is NaN.
+    """
+    skip = _calm_rows(_stamp_text(work["date"]), calm_missing, stacklevel=5)
+    g = work.assign(_d=_parse_yymmddhh_to_date(work["date"]), _calm=skip,
+                    _v=work["concentration"].where(~skip))
+    daily = g.groupby(["x", "y", "_d"], as_index=False, sort=False).agg(
+        _n=("_calm", "size"), _ncalm=("_calm", "sum"),
+        _valid=("_v", "count"), _total=("_v", "sum"))
+    floor = np.floor(daily["_n"] * 0.75 + 0.4 + 0.5)          # DNINT
+    mean = daily["_total"] / np.maximum(daily["_valid"], floor)
+    # Modelled hours, none with a value: not a day of data.
+    mean[(daily["_valid"] == 0) & (daily["_ncalm"] < daily["_n"])] = np.nan
+    return (daily.assign(concentration=mean)
+            .rename(columns={"_d": "date"})[["x", "y", "date", "concentration"]])
+
+
+def _daily_series(df: pd.DataFrame, how: str,
+                  calm_missing: Optional[Iterable] = None) -> pd.DataFrame:
     """Per-(receptor, day) daily value, as ``x, y, date, concentration``.
 
     ``how`` is ``"mean"`` for standards whose daily value is the 24-hour
@@ -382,15 +448,23 @@ def _daily_series(df: pd.DataFrame, how: str) -> pd.DataFrame:
     already hold the standard's own averaging period -- AERMOD
     ``AVE='24-HR'`` block averages, one per day -- are passed through
     with a per-day max, which is a no-op on one value per day.
+
+    ``calm_missing`` (see :func:`calm_and_missing_hours`) changes the
+    24-hour mean of hourly rows only, to the one
+    :func:`_daily_means_without_calms` describes. A daily maximum is not
+    changed by the zeros of those hours.
     """
     work = _dedupe_receptors(_one_source_group(df))
     agg = how if _is_hourly(work) else "max"
-    g = work.assign(_d=_parse_yymmddhh_to_date(work["date"]))
-    daily = (
-        g.groupby(["x", "y", "_d"], as_index=False, sort=False)["concentration"]
-        .agg(agg)
-        .rename(columns={"_d": "date"})
-    )
+    if agg == "mean" and calm_missing is not None:
+        daily = _daily_means_without_calms(work, calm_missing)
+    else:
+        g = work.assign(_d=_parse_yymmddhh_to_date(work["date"]))
+        daily = (
+            g.groupby(["x", "y", "_d"], as_index=False, sort=False)["concentration"]
+            .agg(agg)
+            .rename(columns={"_d": "date"})
+        )
     # A day with no value (a blank, or every hour NaN) is not a day of data:
     # it neither ranks nor counts toward the year's day count.
     missing = daily["concentration"].isna()
@@ -619,6 +693,7 @@ def _add_background(
 
 def annual_mean(
     df: pd.DataFrame, *, pollutant: str = "", year_start: YearStart = None,
+    calm_missing: Optional[Iterable] = None,
 ) -> pd.DataFrame:
     """Annual-mean design-value calculation.
 
@@ -642,13 +717,17 @@ def annual_mean(
     ``output.f``), where a mean of hourly POSTFILE rows counts those
     hours as zeros.
 
-    Hourly (``1-HR``) input warns once that the mean divides by the
-    number of rows (:func:`pyaermod.postfile.warn_hourly_mean_limitation`).
+    Pass those hours as ``calm_missing`` (YYMMDDHH stamps;
+    :func:`calm_and_missing_hours` reads them from the surface file) and
+    the mean of hourly (``1-HR``) rows leaves them out, dividing as
+    ``PERAVE`` does. Without it, hourly input warns once that the mean
+    divides by the number of rows
+    (:func:`pyaermod.postfile.warn_hourly_mean_limitation`).
 
     Returns one row per (x, y, year) with column ``concentration``.
     """
-    _warn_hourly_mean(df, "the annual means")
-    work = _dedupe_receptors(_one_source_group(df))
+    _warn_hourly_mean(df, "the annual means", calm_missing)
+    work = _blank_calm(_dedupe_receptors(_one_source_group(df)), calm_missing)
     return _annual_means(work, _row_years(work["date"], year_start))
 
 
@@ -691,6 +770,7 @@ def nth_highest_daily_max_design_value(
     pollutant: str = "",
     averaging_period: str = "",
     year_start: YearStart = None,
+    calm_missing: Optional[Iterable] = None,
 ) -> pd.DataFrame:
     """Multi-year average of the annual ``rank``-th-highest daily value.
 
@@ -720,6 +800,12 @@ def nth_highest_daily_max_design_value(
         in the data, as AERMOD's met year does (``CHK_ENDYR``);
         ``"calendar"`` for calendar years; or a ``(month, day)`` pair.
         Data that start on 1 January give calendar years either way.
+    calm_missing
+        The hours AERMOD flagged calm or missing, as YYMMDDHH stamps
+        (:func:`calm_and_missing_hours`). With ``daily="mean"`` and
+        hourly rows, each 24-hour mean leaves them out and divides by
+        the hours left, and by no fewer than 18, as AERMOD's ``AVER``
+        does. A daily maximum does not change.
 
     Returns
     -------
@@ -729,8 +815,8 @@ def nth_highest_daily_max_design_value(
     if rank < 1:
         raise ValueError(f"rank must be >= 1, got {rank}")
     if daily == "mean":
-        _warn_hourly_mean(df, "the 24-hour means")
-    per_day = _daily_series(df, daily)
+        _warn_hourly_mean(df, "the 24-hour means", calm_missing)
+    per_day = _daily_series(df, daily, calm_missing)
     per_day["_year"], partial_note = _daily_years(per_day, year_start)
     per_year = (
         per_day.groupby(["x", "y", "_year"], as_index=False, sort=False)
@@ -748,15 +834,20 @@ def nth_highest_daily_max_design_value(
 
 def pm25_24hr_design_value(
     df: pd.DataFrame, *, n_years: int = 3, year_start: YearStart = None,
+    calm_missing: Optional[Iterable] = None,
 ) -> pd.DataFrame:
     """PM2.5 24-hour design value: 3-year avg of annual 98th percentiles.
 
     Per 40 CFR 50.20(a), (c) and Appendix N. Standard: 35 µg/m³.
 
     The daily value is the **24-hour average**, so hourly input
-    (``AVE='1-HR'``) is averaged within each (receptor, day) group, with
-    a warning that such a mean divides by the number of rows
-    (:func:`pyaermod.postfile.warn_hourly_mean_limitation`); input that
+    (``AVE='1-HR'``) is averaged within each (receptor, day) group. Pass
+    the calm and missing hours as ``calm_missing``
+    (:func:`calm_and_missing_hours`) and each mean leaves them out,
+    dividing by the hours left and by no fewer than 18, as AERMOD's
+    ``AVER`` does; without it the mean divides by the number of rows and
+    a warning says so
+    (:func:`pyaermod.postfile.warn_hourly_mean_limitation`). Input that
     already carries AERMOD's ``AVE='24-HR'`` block averages is used
     as-is. Each year's 98th percentile is the rank Appendix N Table 1
     assigns to that year's day count -- the 8th highest for a full year
@@ -765,8 +856,8 @@ def pm25_24hr_design_value(
     :func:`nth_highest_daily_max_design_value`), standing in for the
     calendar years of Appendix N.
     """
-    _warn_hourly_mean(df, "the 24-hour PM2.5 means")
-    daily = _daily_series(df, "mean")
+    _warn_hourly_mean(df, "the 24-hour PM2.5 means", calm_missing)
+    daily = _daily_series(df, "mean", calm_missing)
     years, partial_note = _daily_years(daily, year_start)
     per_year = _annual_rank_per_receptor(daily, 98.0, years)
     out = _average_across_years(
@@ -827,6 +918,7 @@ def so2_1hr_design_value(
 
 def pm10_24hr_design_value(
     df: pd.DataFrame, *, rank: Optional[int] = None, year_start: YearStart = None,
+    calm_missing: Optional[Iterable] = None,
 ) -> pd.DataFrame:
     """PM10 24-hour design value: highest Nth-highest 24-hour value.
 
@@ -848,8 +940,11 @@ def pm10_24hr_design_value(
     :func:`nth_highest_daily_max_design_value`), so four July-to-June
     years are four years, not five. A partial year counts as a year and
     so raises the rank; a warning names it. The daily value is the
-    24-hour average, so hourly input is averaged within each day (with
-    the warning of :func:`pyaermod.postfile.warn_hourly_mean_limitation`).
+    24-hour average, so hourly input is averaged within each day: with
+    ``calm_missing`` (:func:`calm_and_missing_hours`) over the hours that
+    were neither calm nor missing, and no fewer than 18, as AERMOD's
+    ``AVER`` does; without it over every row, with the warning of
+    :func:`pyaermod.postfile.warn_hourly_mean_limitation`.
 
     NOTE: Appendix K (1.0(b)) rounds each daily value to the nearest
     10 µg/m³ before comparing it with 150, so only values of 155 and
@@ -857,8 +952,8 @@ def pm10_24hr_design_value(
     values are not rounded; this function and
     :func:`naaqs_compliance_report` compare the unrounded value with 150.
     """
-    _warn_hourly_mean(df, "the 24-hour PM10 means")
-    daily = _daily_series(df, "mean")
+    _warn_hourly_mean(df, "the 24-hour PM10 means", calm_missing)
+    daily = _daily_series(df, "mean", calm_missing)
     years, partial_note = _daily_years(daily, year_start)
     n_years = int(years.nunique())
     if partial_note:
@@ -894,8 +989,11 @@ def calm_and_missing_hours(sfc_file: Union[str, Path]) -> list[str]:
     hour AERMOD does not call ``CALC`` and adds no background
     (``HRLOOP`` in ``aermod.f``), yet ``POSTFL`` still writes the hour to
     a 1-HR POSTFILE, as a row of 0.0 for every receptor with no flag.
-    Pass the result to :func:`o3_8hr_design_value` so that those zeros
-    are not averaged as concentrations.
+    Pass the result as ``calm_missing`` to the design-value functions
+    that average hourly rows (:func:`o3_8hr_design_value`,
+    :func:`pm25_24hr_design_value`, :func:`pm10_24hr_design_value`,
+    :func:`annual_mean`, :func:`naaqs_compliance_report`) so that those
+    zeros are not averaged as concentrations.
 
     NOTE: an hour with a mixing height of zero or less (AERMOD message
     470) is also written as zero but counts as a valid hour in AERMOD's
@@ -935,16 +1033,7 @@ def _o3_daily_max(df: pd.DataFrame, level: float,
     work = _dedupe_receptors(_one_source_group(df))
     stamps = _stamp_text(work["date"])
     if calm_missing is not None:
-        flagged = set(_stamp_text(pd.Series(list(calm_missing), dtype=object)))
-        unknown = flagged - set(stamps.unique())
-        if flagged and len(unknown) == len(flagged):
-            warnings.warn(
-                "none of the calm or missing hours is an hour of the frame, "
-                "so none was left out; they must be YYMMDDHH stamps as in "
-                "df['date'].",
-                stacklevel=3,
-            )
-        skip = stamps.isin(flagged).to_numpy()
+        skip = _calm_rows(stamps, calm_missing)
     else:
         skip = np.zeros(len(work), dtype=bool)
     day = _stamp_text_to_date(stamps)
@@ -1647,8 +1736,9 @@ def naaqs_compliance_report(
     on 1 January give calendar years either way.
 
     Hourly (``1-HR``) input to a form built from means (PM2.5, PM10,
-    PM2.5_annual, NO2_annual, SO2_annual) warns once that the means divide by the
-    number of rows (:func:`pyaermod.postfile.warn_hourly_mean_limitation`).
+    PM2.5_annual, NO2_annual, SO2_annual) given without ``calm_missing``
+    warns once that the means divide by the number of rows
+    (:func:`pyaermod.postfile.warn_hourly_mean_limitation`).
 
     The annual PM2.5 form is the average of the annual means (40 CFR
     50.20(a)-(b), Appendix N). NOTE: Appendix N 4.4 forms each year's
@@ -1683,10 +1773,15 @@ def naaqs_compliance_report(
     used as it is, with the same warning as above.
 
     ``calm_missing`` (YYMMDDHH stamps, see :func:`calm_and_missing_hours`)
-    is used by the O3 form only: those hours are left out of the running
-    8-hour means (:func:`o3_8hr_design_value`). A ``background`` is added
-    to every row, calm and missing hours included, where AERMOD's own
-    ``BACKGRND`` adds none to them.
+    names the hours AERMOD wrote to an hourly POSTFILE as zeros. Every
+    form that averages hourly rows leaves them out: the running 8-hour
+    ozone means (:func:`o3_8hr_design_value`), the 24-hour PM2.5 and PM10
+    means (divisor: the hours left, and no fewer than 18, as ``AVER``) and
+    the annual means (divisor: the hours left, as ``PERAVE``). The 1-hour
+    NO2 and SO2 forms rank daily maxima, which the zeros do not change. A
+    ``background`` is added to every row; on a calm or missing hour it is
+    left out with the row once ``calm_missing`` names the hour, as
+    AERMOD's own ``BACKGRND`` adds none to such an hour.
 
     ``background`` is added before the design value is formed. A date-keyed
     background (dict or Series) cannot be matched to ANNUAL or PERIOD
@@ -1717,7 +1812,8 @@ def naaqs_compliance_report(
     if pollutant == "NO2_ANNUAL" and no2_annual not in _NO2_ANNUAL_FORMS:
         raise ValueError(f"no2_annual must be one of {', '.join(_NO2_ANNUAL_FORMS)}; "
                          f"got {no2_annual!r}")
-    if _REPORT_FORMS[pollutant] and _is_hourly(df) and not _hourly_mean_warned.get():
+    if (_REPORT_FORMS[pollutant] and calm_missing is None and _is_hourly(df)
+            and not _hourly_mean_warned.get()):
         # Once, naming the caller's line; the function it runs stays quiet.
         warn_hourly_mean_limitation(
             f"the {_REPORT_FORMS[pollutant]} means", stacklevel=3)
@@ -1728,29 +1824,32 @@ def naaqs_compliance_report(
         work, stamps = (_add_background(df, background) if background is not None
                         else (df, None))
         if pollutant in ("PM2.5", "PM25"):
-            dv = pm25_24hr_design_value(work, n_years=n_years, year_start=year_start)
+            dv = pm25_24hr_design_value(work, n_years=n_years, year_start=year_start,
+                                        calm_missing=calm_missing)
             std = get_naaqs("PM2.5", "24-hour")
         elif pollutant in ("PM2.5_ANNUAL", "PM25_ANNUAL"):
             # The multi-year average: the mean of the annual means.
-            dv = (annual_mean(work, year_start=year_start)
+            dv = (annual_mean(work, year_start=year_start, calm_missing=calm_missing)
                   .groupby(["x", "y"], as_index=False, sort=False)
                   ["concentration"].mean())
             std = get_naaqs("PM2.5", "annual")
         elif pollutant == "PM10":
-            dv = pm10_24hr_design_value(work, year_start=year_start)
+            dv = pm10_24hr_design_value(work, year_start=year_start,
+                                        calm_missing=calm_missing)
             std = get_naaqs("PM10", "24-hour")
         elif pollutant == "NO2":
             dv = no2_1hr_design_value(work, n_years=n_years, year_start=year_start)
             std = get_naaqs("NO2", "1-hour")
         elif pollutant == "NO2_ANNUAL":
-            dv = _no2_annual_design_value(work, no2_annual, aves, stamps, year_start)
+            dv = _no2_annual_design_value(_blank_calm(work, calm_missing),
+                                          no2_annual, aves, stamps, year_start)
             std = get_naaqs("NO2", "annual")
         elif pollutant == "SO2":
             dv = so2_1hr_design_value(work, n_years=n_years, year_start=year_start)
             std = get_naaqs("SO2", "1-hour")
         elif pollutant == "SO2_ANNUAL":
             # Secondary standard: the mean of the annual means.
-            dv = (annual_mean(work, year_start=year_start)
+            dv = (annual_mean(work, year_start=year_start, calm_missing=calm_missing)
                   .groupby(["x", "y"], as_index=False, sort=False)
                   ["concentration"].mean())
             std = get_naaqs("SO2", "annual")

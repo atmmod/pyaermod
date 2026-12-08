@@ -150,7 +150,8 @@ HOURLY_MEAN_LIMITATION = (
     "rows; AERMOD divides by the hours that were neither calm nor missing (with "
     "a 75% floor for a short-term average), so the two differ for any period "
     "with calm or missing hours. For AERMOD's own value, have AERMOD write it "
-    "(POSTFILE 24 or PERIOD, or the summary tables)."
+    "(POSTFILE 24 or PERIOD, or the summary tables), or name those hours to the "
+    "design-value function: calm_missing=calm_and_missing_hours(surface_file)."
 )
 
 

@@ -78,6 +78,19 @@ out of it; each has a test that failed before the fix.
   out and divides by the hours that remain, or by 6 if fewer remain, as
   AERMOD's own 8-hour average does. Without `calm_missing` the function
   warns.
+- **Calm and missing hours in the 24-hour and annual means.**
+  `pm25_24hr_design_value`, `pm10_24hr_design_value`,
+  `nth_highest_daily_max_design_value(daily="mean")`, `annual_mean` and
+  every form of `naaqs_compliance_report` take `calm_missing=` too. A
+  24-hour mean of hourly rows then divides by the hours that were neither
+  calm nor missing, and by no fewer than 18 (AERMOD's `AVER`); an annual
+  mean divides by those hours (`PERAVE`). Both are checked against the
+  24-HR and PERIOD POSTFILEs of a real run. With `calm_missing` given the
+  hourly-mean warning is not raised.
+- The GUI's NAAQS comparison counts a run as adding a background only
+  when the deck has `BACKGRND` and a `SRCGROUP` card that names
+  `BACKGROUND`. AERMOD leaves the background out of every other group,
+  a bare `SRCGROUP ALL` included.
 - The annual PM2.5 mean stays the mean of every row of the year, and PM10
   stays compared with 150 µg/m³ unrounded; the docstrings say how
   Appendix N (quarterly means) and Appendix K (rounding to 10 µg/m³)
