@@ -738,13 +738,22 @@ def build_view(record: RunRecord) -> RunView:
 
 
 def _adds_background(record: RunRecord) -> Optional[bool]:
-    """Whether the run's deck adds a background concentration (``SO BACKGRND``);
-    None when the deck cannot be read."""
+    """Whether the run's deck adds a background concentration; None when
+    the deck cannot be read.
+
+    It needs both ``SO BACKGRND`` and a ``SRCGROUP`` card that names
+    ``BACKGROUND``: AERMOD adds the background to those groups only, and a
+    bare ``SRCGROUP ALL`` leaves it out (soset.f, SRCGRP).
+    """
     try:
         deck = record.deck_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return any(keyword == "SO BACKGRND" for keyword, _ in deck_lines(deck))
+    lines = list(deck_lines(deck))
+    return (any(keyword == "SO BACKGRND" for keyword, _ in lines)
+            and any(keyword == "SO SRCGROUP"
+                    and any(f.upper() in ("BACKGROUND", "BACKGRND") for f in fields[1:])
+                    for keyword, fields in lines))
 
 
 _LOCK = threading.Lock()

@@ -160,6 +160,9 @@ def ppb_to_ugm3(pollutant: str, ppb: float) -> float:
     and 1.960 µg/m³ per ppb, against 1.8805, 2.6186, 1.1449 and 1.9619
     here, a difference of 0.03 % to 0.11 %. The 1-hour SO2 level is
     196.4 µg/m³ here and 196.2 with AERMOD's constant.
+    The rounded constants are used inside AERMOD only, in EPA's
+    executable and in the WebAssembly build of the same source;
+    pyaermod's own conversions keep the unrounded ones.
     """
     key = pollutant.strip().upper()
     if key not in MOLECULAR_WEIGHTS:

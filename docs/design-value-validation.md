@@ -50,13 +50,26 @@ AERMOD writes a calm or missing hour to a 1-HR POSTFILE as 0.0 with no
 flag: `HRLOOP` skips the calculation and the background for that hour and
 still calls `POSTFL` (AERMOD 26135, `aermod.f` and `calc2.f`). Read as
 concentrations, those zeros lower every running mean they fall in. Pass
-the hours to `o3_8hr_design_value(calm_missing=...)`;
-`calm_and_missing_hours(surface_file)` reads them from the AERMET surface
-file by AERMOD's own tests. Each mean then leaves those hours out and
-divides by the hours that remain, or by 6 if fewer remain, which is the
-divisor of AERMOD's own 8-hour average (`AVER`). The 24-hour and annual
-means formed from hourly rows still count calm and missing hours as
-zeros; for those, have AERMOD write the 24-hour or annual values.
+the hours as `calm_missing=` to the design-value functions and to
+`naaqs_compliance_report`; `calm_and_missing_hours(surface_file)` reads
+them from the AERMET surface file by AERMOD's own tests. Every mean
+formed from hourly rows then leaves those hours out and divides as AERMOD
+does: a running 8-hour ozone mean by the hours that remain, or by 6 if
+fewer remain, and a 24-hour mean by the hours that remain, or by 18
+(`AVER`, `MAX(NUMHRS - NUMCLM - NUMMSG, DNINT(NUMHRS*0.75 + 0.4))`); an
+annual mean by the hours that remain (`PERAVE`). The real-AERMOD test
+checks the 24-hour and period means against the 24-HR and PERIOD
+POSTFILEs of the same run, with and without a background. The 1-hour NO2
+and SO2 forms rank daily maxima, which the zeros do not change. Without
+`calm_missing` the means count those hours as zeros and a warning says
+so.
+
+`BACKGRND` reaches a source group only when the group's card names
+`BACKGROUND`; a bare `SRCGROUP ALL` leaves it out (`soset.f`, `SRCGRP`).
+pyaermod writes the flag from `SourceGroupDefinition("ALL",
+["BACKGROUND"])`, the validator warns when a project has a background
+that no group includes, and the GUI's NAAQS comparison reports a run as
+having no background in that case.
 
 AERMOD stamps each row with the date and hour of the surface-file record
 (`KURDAT`, hours 1 to 24) and does no time conversion, so the stamps are
@@ -64,7 +77,8 @@ in the time base of the meteorology, which AERMET writes as hour-ending
 local standard time. Concentrations are in µg/m³ unless the run sets
 `EMISUNIT` or `CONCUNIT`; a POSTFILE does not name its units. AERMOD's
 ppb constants for `BACKGRND` and ozone inputs are rounded and differ from
-`ppb_to_ugm3` by up to 0.11 % (SO2).
+`ppb_to_ugm3` by up to 0.11 % (SO2). Those constants are used inside
+AERMOD only; pyaermod converts with the unrounded molar volume.
 
 `naaqs_percentile_rank(n_days, percentile)` implements the tables. Both
 are transcribed into `tests/test_naaqs_rank_tables.py` and checked row by

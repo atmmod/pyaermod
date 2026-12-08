@@ -365,3 +365,20 @@ def test_an_annual_no2_table_without_a_year_count_is_only_a_lower_bound():
     [check] = [c for c in rr.naaqs_checks(results) if c.standard.averaging_period == "annual"]
     assert check.basis == "lower bound"
     assert "Below the NAAQS" not in check.verdict
+
+
+@pytest.mark.parametrize("so_lines, adds", [
+    ("   SRCGROUP  ALL\n", False),
+    ("   BACKGRND  ANNUAL  5.0\n   SRCGROUP  ALL\n", False),
+    ("   BACKGRND  ANNUAL  5.0\n   SRCGROUP  ALL  BACKGROUND\n", True),
+    ("   BACKGRND  ANNUAL  5.0\n   SRCGROUP  ALL\n   SRCGROUP  G1  STACK1  background\n", True),
+    ("   SRCGROUP  ALL  BACKGROUND\n", False),
+])
+def test_a_background_counts_only_when_a_source_group_names_it(tmp_path, so_lines, adds):
+    """AERMOD adds BACKGRND to the groups whose card names BACKGROUND and to
+    no other, so a deck with BACKGRND and a bare SRCGROUP ALL adds none."""
+    record = _record("calm_missing", tmp_path)
+    deck = record.deck_path.read_text()
+    assert "   SRCGROUP  ALL\n" in deck
+    record.deck_path.write_text(deck.replace("   SRCGROUP  ALL\n", so_lines))
+    assert rr._adds_background(record) is adds

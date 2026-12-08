@@ -329,23 +329,36 @@ def test_sigterm_mid_run_reports_the_signal(tmp_path):
     assert resume_batch([inp], tmp_path) == {"done": [], "todo": [inp]}
 
 
-def test_calm_and_missing_hours_are_zero_rows_in_an_hourly_postfile(tmp_path):
-    """AERMOD writes a calm or missing hour to a 1-HR POSTFILE as 0.0.
+@pytest.mark.parametrize("background", [False, True])
+def test_calm_and_missing_hours_in_postfiles(tmp_path, background):
+    """AERMOD writes a calm or missing hour to a 1-HR POSTFILE as 0.0, and
+    leaves it out of its own 24-hour and PERIOD averages.
 
     HRLOOP (aermod.f) skips CALC for such an hour and still calls POSTFL,
     so the hour has a row per receptor holding zero and nothing marks it.
-    o3_8hr_design_value(calm_missing=...) depends on it.
+    AVER (calc2.f) and PERAVE (output.f) divide by the hours left. The
+    design-value functions reproduce both from the hourly rows once the
+    hours are named (calm_missing=...), which is checked here against the
+    24-HR and PERIOD POSTFILEs of the same run, without and with a
+    background in the source group.
     """
     import subprocess
 
-    from pyaermod.design_values import calm_and_missing_hours
+    from pyaermod import design_values as dv
     from pyaermod.postfile import read_postfile
 
     calm_dir = FIXT.parent / "output_parser" / "calm_missing"
     deck = (calm_dir / "aermod.inp").read_text()
     deck = deck.replace("OU STARTING\n",
-                        "OU STARTING\n   POSTFILE  1  ALL  PLOT  HOURLY.PST\n")
+                        "OU STARTING\n   POSTFILE  1  ALL  PLOT  HOURLY.PST\n"
+                        "   POSTFILE  24  ALL  PLOT  DAILY.PST\n"
+                        "   POSTFILE  PERIOD  ALL  PLOT  PERIOD.PST\n")
     assert "POSTFILE" in deck
+    if background:
+        # BACKGRND reaches a group only when its card names BACKGROUND.
+        deck = deck.replace("   SRCGROUP  ALL\n",
+                            "   BACKGRND  ANNUAL  5.0\n   SRCGROUP  ALL  BACKGROUND\n")
+        assert "BACKGROUND" in deck
     (tmp_path / "aermod.inp").write_text(deck)
     shutil.copy(calm_dir / "CALM.SFC", tmp_path)
     shutil.copy(FIXT / "AERMET2.PFL", tmp_path)
@@ -356,13 +369,39 @@ def test_calm_and_missing_hours_are_zero_rows_in_an_hourly_postfile(tmp_path):
 
     df = read_postfile(tmp_path / "HOURLY.PST").data
     stamps = df["date"].astype(str).str.zfill(8)
-    skipped = set(calm_and_missing_hours(calm_dir / "CALM.SFC"))
+    calm = dv.calm_and_missing_hours(calm_dir / "CALM.SFC")
+    skipped = set(calm)
     assert len(skipped) == 7
     # A row for every hour of the file, calm and missing ones included.
     assert stamps.nunique() == 96 and skipped <= set(stamps)
     by_hour = df.groupby(stamps)["concentration"].agg(["min", "max"])
-    assert (by_hour.loc[sorted(skipped)] == 0.0).all().all()
+    # Zero on those hours, the background included.
+    assert (by_hour.loc[sorted(skipped)] == 0.0).all().all(), by_hour.loc[sorted(skipped)]
     # The other hours are modelled: most have a plume at some receptor (the
     # ones with a mixing height of zero or less do not).
     rest = by_hour.drop(index=sorted(skipped))
     assert (rest["max"] > 0.0).mean() > 0.5
+    if background:
+        assert (rest["min"] >= 5.0 - 1e-5).mean() > 0.5, rest["min"].describe()
+
+    def keyed(frame, value):
+        return frame.set_index(["x", "y", "date"])[value].sort_index()
+
+    # AERMOD's 24-hour averages, from the hourly rows.
+    daily = read_postfile(tmp_path / "DAILY.PST").data
+    daily = daily.assign(date=dv._parse_yymmddhh_to_date(daily["date"]))
+    mine = dv._daily_series(df, "mean", calm)
+    assert len(mine) == len(daily) == 4 * 360
+    gap = (keyed(mine, "concentration") - keyed(daily, "concentration")).abs()
+    assert gap.max() < 1e-4, gap.sort_values().tail()
+    # The plain mean of the rows is lower wherever the day had such an hour.
+    plain = dv._daily_series(df, "mean")
+    assert (keyed(daily, "concentration") - keyed(plain, "concentration")).max() > 1e-3
+
+    # AERMOD's PERIOD average, from the hourly rows.
+    period = read_postfile(tmp_path / "PERIOD.PST").data
+    annual = dv.annual_mean(df, calm_missing=calm)
+    both = annual.merge(period, on=["x", "y"], suffixes=("", "_aermod"))
+    assert len(both) == 360
+    gap = (both["concentration"] - both["concentration_aermod"]).abs()
+    assert gap.max() < 1e-4, both.loc[gap.sort_values().tail().index]
