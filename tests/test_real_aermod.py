@@ -377,8 +377,9 @@ def test_calm_and_missing_hours_in_postfiles(tmp_path, background):
     by_hour = df.groupby(stamps)["concentration"].agg(["min", "max"])
     # Zero on those hours, the background included.
     assert (by_hour.loc[sorted(skipped)] == 0.0).all().all(), by_hour.loc[sorted(skipped)]
-    # The other hours are modelled: most have a plume at some receptor (the
-    # ones with a mixing height of zero or less do not).
+    # The other hours are modelled, and most print a value above zero at
+    # some receptor. None takes HRLOOP's ZI <= 0 branch (message 470).
+    assert "I470" not in out and "Mixing Height Value is <" not in out
     rest = by_hour.drop(index=sorted(skipped))
     assert (rest["max"] > 0.0).mean() > 0.5
     if background:
