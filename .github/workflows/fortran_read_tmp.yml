@@ -1,0 +1,39 @@
+name: fortran-read (temporary)
+on:
+  push:
+    branches: [claude/aermet-read]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      URL: "https://gaftp.epa.gov/Air/aqmg/SCRAM/models/preferred/aermod/aermod_source.zip"
+      MET: "https://gaftp.epa.gov/Air/aqmg/SCRAM/models/met/aermet"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read AERMOD mixing height
+        run: |
+          bash scripts/fetch_epa_source.sh "$URL" /tmp/src.zip
+          mkdir /tmp/src && unzip -q /tmp/src.zip -d /tmp/src
+          cd "$(dirname "$(find /tmp/src -iname 'aermod.f' | head -1)")"
+          echo "=====ZI assignments"; grep -n -i "^ \+ZI *=\|ZIRUR\|ZIURB *=" *.f | head -n 60
+          echo "=====metext ZI context"; grep -n -i -B6 -A10 "^ \+ZI *= " metext.f | head -n 160
+          echo "=====CHKMSG"; awk 'FNR>=1995 && FNR<=2045 {print FILENAME":"FNR": "$0}' metext.f
+          echo "=====HRLOOP"; awk 'FNR>=1225 && FNR<=1300 {print FILENAME":"FNR": "$0}' aermod.f
+          echo "=====470"; grep -n -i "'470'" *.f
+      - name: Read AERMET
+        run: |
+          mkdir /tmp/met && cd /tmp/met
+          curl -sS --retry 5 --retry-all-errors -L "$MET/" | grep -o 'href="[^"]*"' | head -n 60 || true
+          for f in aermet_source.zip aermet_source_code.zip; do
+            curl -sS --retry 5 --retry-all-errors -fL -o src.zip "$MET/$f" && break
+          done
+          unzip -q src.zip -d src
+          find src -type f | head -n 80
+          cd "$(dirname "$(find src -iname '*.f90' -o -iname '*.f' -o -iname '*.for' | head -1)")"
+          wc -l *
+          echo "=====LST/GMT"; grep -n -i "LST\|GMT\|local standard\|greenwich" * | head -n 500
+          echo "=====hour 24"; grep -n -i "hour *24\|hr *24\|\.eq\. *24\|== *24\|= *24$" * | head -n 200
+          echo "=====minutes"; grep -n -i "minute" * | head -n 250
