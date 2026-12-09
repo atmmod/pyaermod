@@ -71,10 +71,31 @@ pyaermod writes the flag from `SourceGroupDefinition("ALL",
 that no group includes, and the GUI's NAAQS comparison reports a run as
 having no background in that case.
 
+A mixing height below zero is a missing hour by AERMOD's own test
+(`CHKMSG`), so `calm_and_missing_hours` lists it; a height from 0 up to
+1 m is raised to 1 m and modelled. `HRLOOP` has a further branch for a
+mixing height of zero or less (message 470) that would count an hour as
+valid without computing it, but in AERMOD 26135 no hour reaches it: the
+calm and missing branches come first, and `CLMPRO` and `MSGPRO` are only
+ever set true. No hour is therefore a zero that AERMOD counts as valid
+for that reason.
+
 AERMOD stamps each row with the date and hour of the surface-file record
 (`KURDAT`, hours 1 to 24) and does no time conversion, so the stamps are
-in the time base of the meteorology, which AERMET writes as hour-ending
-local standard time. Concentrations are in µg/m³ unless the run sets
+in the time base of the meteorology. AERMET 26135 writes that file in
+local time with hours 1 to 24 (`mod_pbl.f90`, the `h=1,24` loop that
+writes each surface record). It subtracts the GMT-to-LST offset of the
+`LOCATION` keyword from each observation's hour and turns hour 0 into
+hour 24 of the day before (`data_dates` in `mod_main1.f90`). An ISHD
+observation taken after the top of an hour is assigned to the next hour,
+and is used only when it falls on the hour or within the 30 minutes
+before it (`mod_surface.f90`), so hour HH holds the observation that
+closes the hour ending at HH. The offset is whatever the user gives on
+`LOCATION`; AERMET applies no daylight-saving adjustment in the code
+read, so the stamps are standard time when that offset is the standard
+one. Site-specific data may carry hours 0 to 23 or 1 to 24 and are put
+on the same 1-to-24 base. How AERMINUTE forms its hourly winds was not
+read. Concentrations are in µg/m³ unless the run sets
 `EMISUNIT` or `CONCUNIT`; a POSTFILE does not name its units. AERMOD's
 ppb constants for `BACKGRND` and ozone inputs are rounded and differ from
 `ppb_to_ugm3` by up to 0.11 % (SO2). Those constants are used inside

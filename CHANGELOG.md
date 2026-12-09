@@ -87,6 +87,12 @@ out of it; each has a test that failed before the fix.
   mean divides by those hours (`PERAVE`). Both are checked against the
   24-HR and PERIOD POSTFILEs of a real run. With `calm_missing` given the
   hourly-mean warning is not raised.
+- `calm_and_missing_hours` documents how AERMOD treats mixing heights: a
+  negative one is a missing hour and is listed, one below 1 m is raised
+  to 1 m and modelled, and the `ZI <= 0` branch of `HRLOOP` (message 470)
+  is not reached in AERMOD 26135. The validation page gives the hour
+  convention as read in the AERMET 26135 source: local time from the
+  `LOCATION` offset, hours 1 to 24, each naming the hour that ends then.
 - The GUI's NAAQS comparison counts a run as adding a background only
   when the deck has `BACKGRND` and a `SRCGROUP` card that names
   `BACKGROUND`. AERMOD leaves the background out of every other group,

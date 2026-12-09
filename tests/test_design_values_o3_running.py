@@ -263,3 +263,33 @@ def test_calm_and_missing_hours_are_read_from_a_surface_file():
     # Four calm hours (wind speed 0) and three missing ones in 96.
     assert len(hours) == 7 and len(set(hours)) == 7
     assert all(h.startswith("8803") and 1 <= int(h[6:]) <= 24 for h in hours)
+
+
+@pytest.mark.parametrize("zimech, obulen, ziconv, listed", [
+    ("0.", "50.0", "-999.", False),      # raised to 1 m and modelled
+    ("0.5", "50.0", "-999.", False),
+    ("-999.", "50.0", "-999.", True),    # CHKMSG: mechanical height missing
+    ("100.", "-50.0", "-999.", True),    # CHKMSG: convective height, convective hour
+    ("100.", "50.0", "-999.", False),    # a stable hour needs no convective height
+])
+def test_a_negative_mixing_height_is_a_missing_hour(tmp_path, zimech, obulen, ziconv, listed):
+    """metext.f: CHKMSG tests the heights, and ZI from 0 up to 1 m is set to 1 m."""
+    from pathlib import Path
+
+    src = Path(__file__).parent / "fixtures" / "output_parser" / "calm_missing" / "CALM.SFC"
+    lines = src.read_text().splitlines()
+    already = set(dv.calm_and_missing_hours(src))
+
+    def stamp_of(line):
+        f = line.split()
+        return f"{int(f[0]) % 100:02d}{int(f[1]):02d}{int(f[2]):02d}{int(f[4]):02d}"
+
+    i = next(n for n in range(1, len(lines)) if stamp_of(lines[n]) not in already)
+    stamp, f = stamp_of(lines[i]), lines[i].split()
+    f[9], f[10], f[11] = ziconv, zimech, obulen
+    if float(obulen) < 0:
+        f[7] = "1.0"                     # w*, which a convective hour also needs
+    lines[i] = " ".join(f)
+    sfc = tmp_path / "ZI.SFC"
+    sfc.write_text("\n".join(lines) + "\n")
+    assert (stamp in dv.calm_and_missing_hours(sfc)) is listed

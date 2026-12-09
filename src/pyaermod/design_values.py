@@ -995,9 +995,16 @@ def calm_and_missing_hours(sfc_file: Union[str, Path]) -> list[str]:
     :func:`annual_mean`, :func:`naaqs_compliance_report`) so that those
     zeros are not averaged as concentrations.
 
-    NOTE: an hour with a mixing height of zero or less (AERMOD message
-    470) is also written as zero but counts as a valid hour in AERMOD's
-    own averages, so it is not listed.
+    A mixing height below zero (or above 90000 m) is one of the
+    ``CHKMSG`` tests, so such an hour is listed as missing: the
+    mechanical height in any hour, the convective one in a convective
+    hour. A height from 0 up to 1 m is raised to 1 m and the hour is
+    modelled (``metext.f``, where ``ZI`` is set), so it is not listed.
+    ``HRLOOP`` also has a branch for ``ZI <= 0`` (informational message
+    470), which counts the hour as valid and computes nothing; in AERMOD
+    26135 no hour reaches it, because the calm and missing branches come
+    first and both are always on (``CLMPRO`` and ``MSGPRO`` are only ever
+    set true).
     """
     from .hourly_emissions import _read_sfc_hours  # avoid a cycle
 
