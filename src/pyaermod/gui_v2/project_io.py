@@ -463,7 +463,9 @@ def _decode_project(project_raw: Any, origin: str) -> AERMODProject:
         # Older files may leave a pathway out; its defaults stand in.
         if payload.get(name) is None:
             payload[name] = {}
-    return decoder.build(AERMODProject, payload, "project")
+    # Through the _type check, as every nested object is: a file whose
+    # project is tagged as some other class is not a project file.
+    return decoder.dataclass_value(payload, (AERMODProject,), "project")
 
 
 # ---------------------------------------------------------------------

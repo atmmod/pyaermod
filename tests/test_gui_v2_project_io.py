@@ -423,10 +423,37 @@ class TestValuesAreChecked:
         with pytest.raises(ValueError, match=r"^binary\.json: not a UTF-8 text file"):
             project_from_json(b"\xff\xfe\x00{", origin="binary.json")
 
-    def test_a_deeply_nested_document_is_refused(self):
-        deep = '{"project": ' + "[" * 100_000 + "]" * 100_000 + "}"
-        with pytest.raises(ValueError, match=r"^<text>: nested too deeply"):
-            project_from_json(deep)
+    @pytest.mark.parametrize("path", [
+        (),                                     # the project itself
+        ("control", "title_one"),               # a text field
+        ("sources", "sources", 0, "x_coord"),   # a number in a list of objects
+        ("receptors", "cartesian_grids"),       # a list of objects
+    ])
+    def test_a_deeply_nested_document_is_refused(self, saved, path):
+        # Up to Python 3.13 json.loads raises RecursionError on this and the
+        # message is "nested too deeply"; from 3.14 it parses, and the
+        # decoder refuses the list at the first level a list does not fit.
+        # Either way it is a ValueError naming the file, never a crash.
+        deep = "[" * 100_000 + "]" * 100_000
+        if path:
+            text = _with(saved, path, "__DEEP__").replace('"__DEEP__"', deep, 1)
+        else:
+            text = '{"project": ' + deep + "}"
+        with pytest.raises(ValueError, match=r"^<text>: (nested too deeply|project)"):
+            project_from_json(text)
+
+    @pytest.mark.parametrize("tag", ["PointSource", "Nope", 5, [], None])
+    def test_the_project_must_be_tagged_as_a_project(self, saved, tag):
+        doc = json.loads(saved)
+        doc["project"]["_type"] = tag
+        expected = r"^<text>: project: unknown type" if tag is not None else None
+        if expected is None:
+            # An untagged project, as files before the tags were written, loads.
+            del doc["project"]["_type"]
+            assert project_from_json(json.dumps(doc)).control.title_one == "Test run"
+            return
+        with pytest.raises(ValueError, match=expected):
+            project_from_json(json.dumps(doc))
 
     @pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
     def test_a_number_that_is_not_finite_is_refused_by_name(self, saved, token):

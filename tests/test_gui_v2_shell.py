@@ -153,7 +153,7 @@ UPLOAD_PY = "/site-packages/nicegui/elements/upload.py"
 
 def test_a_cancelled_upload_is_dropped_from_uvicorns_log():
     """Closing the Open dialog mid-upload is not an error (NiceGUI 3.17)."""
-    from starlette.requests import ClientDisconnect
+    ClientDisconnect = pytest.importorskip("starlette.requests").ClientDisconnect
     keep = app_module._UPLOAD_FILTER.filter
     cancelled = _raised_in(UPLOAD_PY, ClientDisconnect())
     assert keep(_record(cancelled)) is False
@@ -162,7 +162,7 @@ def test_a_cancelled_upload_is_dropped_from_uvicorns_log():
 
 
 def test_every_other_error_record_is_kept():
-    from starlette.requests import ClientDisconnect
+    ClientDisconnect = pytest.importorskip("starlette.requests").ClientDisconnect
     keep = app_module._UPLOAD_FILTER.filter
     assert keep(_record(None))
     assert keep(_record(_raised_in("/site-packages/nicegui/page.py", ClientDisconnect())))

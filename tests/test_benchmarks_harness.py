@@ -15,6 +15,14 @@ RUN = REPO / "benchmarks" / "run_benchmarks.py"
 CMP = REPO / "benchmarks" / "compare_benchmarks.py"
 
 
+@pytest.fixture(autouse=True)
+def _no_epa_set_override(monkeypatch):
+    # $PYAERMOD_EPA_TESTCASES wins over the directory a test passes in
+    # (find_epa_testcase_set), so a developer who has it set would see
+    # their real EPA set where these tests stage a fake one.
+    monkeypatch.delenv("PYAERMOD_EPA_TESTCASES", raising=False)
+
+
 def _write(path, ms_by_name):
     data = {
         "pyaermod_version": "0",
