@@ -25,6 +25,9 @@ out of it; each has a test that failed before the fix.
   ID with a blank in it and an ID over 12 characters refuse Save. Each
   editor lists the validator's findings for its item.
 - **Results** say when the project has changed since the run they show.
+- **Project files.** A file whose project carries another class's
+  `_type` tag (`"PointSource"`, a number, a list) is refused, naming the
+  tag. It used to open as a project; nested objects were already checked.
 - **NAAQS comparison.** A value from a record shorter than the form needs
   reads "Not a design value", with the number of days, and every verdict
   says when the run added no background concentration.
